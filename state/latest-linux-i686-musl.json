@@ -3,7 +3,7 @@
   "upstream_ref": "main",
   "upstream_sha": "065e18b04021008e2e7d504db8dc50275f589f73",
   "linux_target": "i686-unknown-linux-musl",
-  "generated_at_utc": "2026-11-28T10:33:10.8405839Z",
+  "generated_at_utc": "2026-11-28T13:32:30.1938109Z",
   "release_tag": "linux-i686-musl-065e18b04021",
   "rolling_tag": "latest-linux-i686-musl",
   "custom_runtime_patches": "local_daemon_disabled; Windows permission patches not applied",
@@ -108,7 +108,7 @@
   },
   "artifact": {
     "name": "codex-linux-i686-musl-065e18b04021.tar.gz",
-    "sha256": "5c4db18a55c735a201432b669f3007e56050ff67b4fc78502574481ec8debd55"
+    "sha256": "048dab948a6d3120ce57997ceada0637413d7a54cfe7934840e7d26d66ba96cf"
   },
   "packaged_files": [
     {
@@ -131,7 +131,7 @@
   "release_files": [
     {
       "name": "codex-linux-i686-musl-065e18b04021.tar.gz",
-      "sha256": "5c4db18a55c735a201432b669f3007e56050ff67b4fc78502574481ec8debd55"
+      "sha256": "048dab948a6d3120ce57997ceada0637413d7a54cfe7934840e7d26d66ba96cf"
     },
     {
       "name": "codex-linux-i686-musl-065e18b04021.manifest.json",
