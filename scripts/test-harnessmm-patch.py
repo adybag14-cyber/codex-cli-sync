@@ -161,6 +161,18 @@ class HarnessMmPatchTests(unittest.TestCase):
                     patcher.patch(root)
                 self.assertEqual(snapshot(root), original)
 
+    def test_captured_input_dispatches_once_with_the_attempt_context(self):
+        definition = ("struct SamplingInput { history: crate::context_manager::ContextManager,"
+                      " native_realtime_origin: codex_extension_api::NativeRealtimeOrigin, }\n"
+                      "struct SamplingRequestResult { " + WORKER_STOP_FIELDS + " }\n" + MESSAGE_DEFINITION)
+        before, after = patcher.source_edits(patcher.TURN_SOURCE, definition)[0]
+        self.assertEqual(before, "        tool_runtime.step_context = Arc::clone(&sampling_step_context);")
+        self.assertIn(before + "\n", after)
+        self.assertIn("if first_attempt && crate::harnessmm::try_reuse(", after)
+        self.assertIn("&sess, &sampling_step_context, &tool_runtime, &history, &cancellation_token", after)
+        with self.assertRaisesRegex(ValueError, "Unsupported SamplingInput"):
+            patcher.source_edits(patcher.TURN_SOURCE, definition.replace("history:", "snapshot:"))
+
     def test_transaction_and_exact_replay(self):
         for newline in ["\n", "\r\n"]:
             with self.subTest(newline=repr(newline)), tempfile.TemporaryDirectory() as folder:
@@ -172,7 +184,11 @@ class HarnessMmPatchTests(unittest.TestCase):
                 self.assertEqual(snapshot(root), first)
 
     def test_every_unknown_boundary_refuses_without_changes(self):
-        for relative, edits in patcher.EDITS.items():
+        for relative in patcher.EDITS:
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                populate(root)
+                edits = patcher.source_edits(relative, (root / relative).read_text())
             for before, _ in edits:
                 with self.subTest(path=relative, anchor=before), tempfile.TemporaryDirectory() as folder:
                     root = Path(folder)

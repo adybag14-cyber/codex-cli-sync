@@ -72,6 +72,19 @@ def source_edits(relative, text):
             raise ValueError("Unsupported AssistantMessages fields; review upstream before patching")
         result = result.replace("last_agent_message: None", "last_agent_message: AssistantMessages { "
                                 "final_answer: None, trailing_commentary: None }")
+    if re.search(r"\bstruct\s+SamplingInput\b", text):
+        if struct_fields(text, "SamplingInput") != {
+                "history:crate::context_manager::ContextManager",
+                "native_realtime_origin:codex_extension_api::NativeRealtimeOrigin"}:
+            raise ValueError("Unsupported SamplingInput fields; review upstream before patching")
+        # Dispatch once, after upstream binds the captured input origin to this attempt.
+        before = "        tool_runtime.step_context = Arc::clone(&sampling_step_context);"
+        after = (before + "\n        " + MARKER + "\n"
+                 "        if first_attempt && crate::harnessmm::try_reuse(\n"
+                 "            &sess, &sampling_step_context, &tool_runtime, &history, &cancellation_token,\n"
+                 "        ).await? {\n"
+                 f"            return Ok(({result}, Vec::new()));\n        }}")
+        return [(before, after)]
     return [(before, after.replace(LEGACY_RESULT, result)) for before, after in edits]
 
 
