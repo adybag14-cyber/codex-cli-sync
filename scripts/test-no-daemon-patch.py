@@ -84,6 +84,29 @@ pub async fn restart_with_features(features: &BTreeMap<String, bool>) -> Result<
 
 
 class Contracts(unittest.TestCase):
+    def test_standalone_tui_preserves_cloud_validation_and_remote_conflict(self):
+        values = current_fixture()
+        startup = patcher.FILES[4]
+        conflict = "    if cli.no_daemon && explicit_remote_endpoint.is_some() {"
+        validation = "    cli.cloud\n        .validate(\n            &cli.shared,\n        )?;\n"
+        values[startup] = values[startup].replace(conflict, validation + conflict)
+        patched = patcher.patched_sources(values)
+        self.assertIn("cli.no_daemon |= explicit_remote_endpoint.is_none();\n" + validation + conflict,
+                      patched[startup])
+        self.assertEqual(patched, patcher.patched_sources(patched))
+
+    def test_classified_start_accepts_only_reviewed_preflight_mapping(self):
+        values = classified_start_fixture()
+        launch = patcher.FILES[1]
+        preflight = 'ensure_supported_platform().map_err(StartError::at("preflight"))?;'
+        values[launch] = values[launch].replace("ensure_supported_platform()?;", preflight, 1)
+        patched = patcher.patched_sources(values)
+        self.assertIn(preflight, patched[launch])
+        self.assertEqual(patched, patcher.patched_sources(patched))
+        for drift in (preflight.replace("preflight", "environment"), "create_state();\n    " + preflight):
+            with self.subTest(drift=drift), self.assertRaisesRegex(ValueError, "first-operation guard"):
+                patcher.patched_sources({**values, launch: values[launch].replace(preflight, drift)})
+
     def test_reviewed_launch_layouts_preserve_remote_validation_and_replay(self):
         for make_fixture in (fixture, remote_guard_fixture, classified_start_fixture):
             for newline in ("\n", "\r\n"):

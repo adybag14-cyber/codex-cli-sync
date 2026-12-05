@@ -15,6 +15,7 @@ SOURCE = None
 LEGACY_FIELDS = "needs_follow_up: bool, last_agent_message: Option<String>,"
 CURRENT_FIELDS = "needs_follow_up: bool, mailbox_preempted: bool, last_agent_message: Option<String>,"
 MESSAGE_FIELDS = "needs_follow_up: bool, mailbox_preempted: bool, last_agent_message: AssistantMessages,"
+WORKER_STOP_FIELDS = "worker_self_stop: bool, " + MESSAGE_FIELDS
 MESSAGE_DEFINITION = "struct AssistantMessages { final_answer: Option<String>, trailing_commentary: Option<String>, }"
 
 
@@ -113,13 +114,15 @@ class HarnessMmPatchTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is unavailable")
     def test_replay_result_typechecks_for_all_supported_layouts(self):
-        for fields in [LEGACY_FIELDS, CURRENT_FIELDS, MESSAGE_FIELDS]:
+        for fields in [LEGACY_FIELDS, CURRENT_FIELDS, MESSAGE_FIELDS, WORKER_STOP_FIELDS]:
             with self.subTest(fields=fields), tempfile.TemporaryDirectory() as folder:
                 definition = "struct SamplingRequestResult { " + fields + " }"
-                if fields == MESSAGE_FIELDS:
+                if fields in (MESSAGE_FIELDS, WORKER_STOP_FIELDS):
                     definition += "\n" + MESSAGE_DEFINITION
                 after = patcher.source_edits(patcher.TURN_SOURCE, definition)[0][1]
                 literal = re.search(r"return Ok\(\((SamplingRequestResult .*?), Vec::new\(\)\)\)", after).group(1)
+                if fields == WORKER_STOP_FIELDS:
+                    self.assertIn("worker_self_stop: false", literal)
                 source = Path(folder) / "replay.rs"
                 source.write_text(definition + "\nfn replay() -> SamplingRequestResult { " + literal + " }\n")
                 result = subprocess.run(["rustc", "--crate-type", "lib", "--emit=metadata", "-o",

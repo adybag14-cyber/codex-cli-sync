@@ -36,7 +36,9 @@ def replace_once(text, before, after, description):
 
 
 def check_entry_guard(text, name):
-    pattern = rf"pub (?:async )?fn {name}\([^{{]*?\) -> [^{{]+\{{\s*(?:crate::)?ensure_supported_platform\(\)\?;"
+    classify = r'(?:\.map_err\(StartError::at\("preflight"\)\))?' if name == "start_with_features_classified" else ""
+    pattern = (rf"pub (?:async )?fn {name}\([^{{]*?\) -> [^{{]+\{{\s*"
+               rf"(?:crate::)?ensure_supported_platform\(\){classify}\?;")
     if len(re.findall(pattern, text)) != 1:
         raise ValueError(f"Daemon entry point lost its first-operation guard: {name}")
 
@@ -147,11 +149,14 @@ def patched_sources(sources):
     result[cli] = replace_once(result[cli], before, after, "managed daemon worker")
 
     startup = "codex-rs/tui/src/startup_orchestration.rs"
-    before = ") -> std::io::Result<AppExitInfo> {\n    if cli.no_daemon && explicit_remote_endpoint.is_some() {"
-    after = (') -> std::io::Result<AppExitInfo> {\n'
-             f'    {MARKER}\n'
-             '    cli.no_daemon |= explicit_remote_endpoint.is_none();\n'
-             '    if cli.no_daemon && explicit_remote_endpoint.is_some() {')
+    # Keep the override at function entry in both the original and cloud-aware TUI.
+    header = ') -> std::io::Result<AppExitInfo> {\n'
+    first = '    if cli.no_daemon && explicit_remote_endpoint.is_some() {'
+    cloud = '    cli.cloud\n        .validate(\n'
+    if cloud in result[startup]:
+        first = cloud
+    before = header + first
+    after = header + f'    {MARKER}\n    cli.no_daemon |= explicit_remote_endpoint.is_none();\n' + first
     result[startup] = replace_once(result[startup], before, after, "standalone TUI local launch")
 
     tui = "codex-rs/tui/src/lib.rs"

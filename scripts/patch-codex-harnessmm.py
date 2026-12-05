@@ -58,12 +58,15 @@ def source_edits(relative, text):
     legacy = {"needs_follow_up:bool", "last_agent_message:Option<String>"}
     current = legacy | {"mailbox_preempted:bool"}
     messages = {"needs_follow_up:bool", "mailbox_preempted:bool", "last_agent_message:AssistantMessages"}
-    if fields not in (legacy, current, messages):
+    worker_stop = messages | {"worker_self_stop:bool"}
+    if fields not in (legacy, current, messages, worker_stop):
         raise ValueError("Unsupported SamplingRequestResult fields; review upstream before patching")
     # A reused terminal decision neither drains mail nor generates assistant text.
     result = LEGACY_RESULT if fields == legacy else LEGACY_RESULT.replace(
         "last_agent_message:", "mailbox_preempted: false, last_agent_message:")
-    if fields == messages:
+    if fields == worker_stop:
+        result = result.replace("mailbox_preempted:", "worker_self_stop: false, mailbox_preempted:")
+    if fields in (messages, worker_stop):
         if struct_fields(text, "AssistantMessages") != {
                 "final_answer:Option<String>", "trailing_commentary:Option<String>"}:
             raise ValueError("Unsupported AssistantMessages fields; review upstream before patching")
