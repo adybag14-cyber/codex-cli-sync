@@ -118,6 +118,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Upstream patch has whitespace errors.' }
           python scripts/test-windows-source-transaction.py --source-root out/contract-upstream
           if ($LASTEXITCODE -ne 0) { throw 'Full Windows source transaction contracts failed.' }
+          python scripts/test-windows-audio-test-policy.py --source-root out/contract-upstream
+          if ($LASTEXITCODE -ne 0) { throw 'Windows audio policy fixture contracts failed.' }
           ./scripts/test-windows-package-contracts.ps1 -SourceRoot out/contract-upstream
       - name: Retain Exact Upstream Version Evidence
         if: always()
