@@ -225,7 +225,8 @@ jobs:
   guardian-rust:
     name: Guardian Rust tests (${{ matrix.ref }})
     runs-on: windows-2025
-    timeout-minutes: 20
+    # Reserve separate time for tests, evidence, and optional cache maintenance.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -258,7 +259,10 @@ jobs:
           ref: ${{ matrix.ref }}
           path: out/guardian-upstream
           persist-credentials: false
-      - uses: actions/cache@v4
+      - name: Restore Guardian Cargo Cache
+        id: guardian-cache
+        uses: actions/cache/restore@v4
+        timeout-minutes: 5
         continue-on-error: true
         with:
           path: |
@@ -269,6 +273,7 @@ jobs:
           restore-keys: |
             windows-guardian-v2-shortpaths-${{ matrix.ref }}-
       - name: Patch and compile the complete Guardian context test suite
+        timeout-minutes: 20
         shell: pwsh
         run: |
           git -C out/guardian-upstream rev-parse HEAD | Set-Content out/guardian-upstream-sha.txt
@@ -285,3 +290,15 @@ jobs:
             out/guardian-upstream-sha.txt
             out/guardian-test-selection.json
           if-no-files-found: warn
+
+      - name: Save Guardian Cargo Cache
+        if: ${{ success() && steps.guardian-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        timeout-minutes: 10
+        continue-on-error: true
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry
+            ${{ env.CARGO_HOME }}/git
+            out/guardian-target
+          key: windows-guardian-v2-shortpaths-${{ matrix.ref }}-${{ hashFiles('out/guardian-upstream/codex-rs/Cargo.lock') }}

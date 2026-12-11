@@ -136,6 +136,12 @@ three-hour build/package limit that leaves time for publication and cache
 maintenance. Compiled outputs remain reusable within the current short-path
 cache namespace; archives from the previous user-profile layout are not restored.
 
+The Guardian compatibility matrix gives its native test step a separate
+20-minute limit inside a 40-minute job. Cache restore and saving are optional,
+bounded to five and ten minutes respectively, and saving runs after test evidence
+is retained. A cache timeout is non-fatal and leaves the uploaded test evidence
+available.
+
 Windows packaging resolves ripgrep **before** Cargo tests and compilation. The
 GitHub API request uses `GH_TOKEN` or `GITHUB_TOKEN` when provided; Actions passes
 its repository token explicitly. Release downloads receive no bearer token.
