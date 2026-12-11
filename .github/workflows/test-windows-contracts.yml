@@ -38,6 +38,8 @@ jobs:
         ref:
           - 57a808a3920f05f2d4b9eab2d0493e1df136ae6b
           - b016cd18472588606c04af565528c4cd6746a41f
+          - 4b4a850ca0936e4f46da298f912741e365b079ff
+          - 69b1622a393ca00ab1ffdd8f7b6a994798d9b576
           - main
     steps:
       - uses: actions/checkout@v6

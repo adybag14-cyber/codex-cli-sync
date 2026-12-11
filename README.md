@@ -116,9 +116,15 @@ It supports the original result, the mailbox-preemption result, and the
 `AssistantMessages` result that separates final answers from trailing commentary.
 Reused terminal decisions set `mailbox_preempted` to `false` and leave both message
 fields empty. Unknown result or message layouts stop before changing source;
-regression tests type-check all supported initializers. A dedicated CI matrix
-applies and replays the patch against historical source, the pinned upstream
-revision that exposed the message-layout failure, and current upstream `main`.
+regression tests type-check all supported initializers. The replay also validates the containing `run_sampling_request` return type.
+Both the historical tuple and the December optional tuple are supported; a
+successful reuse returns `Some` for the latter so upstream can distinguish it
+from an interrupted attempt. Unknown return contracts fail before any source
+writes. Rust regressions compile the complete generated return expression
+against each exact upstream signature, including both December revisions that
+failed the release build. A dedicated CI matrix applies and replays the patch
+against historical source, the pinned failure revisions, and current upstream
+`main`.
 
 Release publishing is handled by [`scripts/publish-github-release.ps1`](scripts/publish-github-release.ps1) through the GitHub Releases API and the repo-scoped `GITHUB_TOKEN`.
 

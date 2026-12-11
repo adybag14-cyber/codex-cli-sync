@@ -49,11 +49,29 @@ def struct_fields(text, name):
     return set(fields)
 
 
+def sampling_return_type(text):
+    """Accept only reviewed return contracts for the function receiving the hook."""
+    signatures = re.findall(
+        r"\basync\s+fn\s+run_sampling_request\s*\([^{}]*?\)\s*->\s*([^{}]+)\{",
+        text,
+    )
+    if len(signatures) != 1:
+        raise ValueError("Expected one run_sampling_request signature")
+    result_type = re.sub(r"\s+", "", signatures[0])
+    if result_type not in (
+        "CodexResult<(SamplingRequestResult,Vec<String>)>",
+        "CodexResult<Option<(SamplingRequestResult,Vec<String>)>>",
+    ):
+        raise ValueError("Unsupported run_sampling_request return type; review upstream before patching")
+    return result_type
+
+
 def source_edits(relative, text):
     """Match the result type before inserting a replay return for that layout."""
     edits = EDITS[relative]
     if relative != TURN_SOURCE:
         return edits
+    return_type = sampling_return_type(text)
     fields = struct_fields(text, "SamplingRequestResult")
     legacy = {"needs_follow_up:bool", "last_agent_message:Option<String>"}
     current = legacy | {"mailbox_preempted:bool"}
@@ -72,6 +90,11 @@ def source_edits(relative, text):
             raise ValueError("Unsupported AssistantMessages fields; review upstream before patching")
         result = result.replace("last_agent_message: None", "last_agent_message: AssistantMessages { "
                                 "final_answer: None, trailing_commentary: None }")
+    payload = f"({result}, Vec::new())"
+    if return_type == "CodexResult<Option<(SamplingRequestResult,Vec<String>)>>":
+        # Some means this attempt ran; None is upstream's interrupted/no-attempt path.
+        payload = f"Some({payload})"
+    replay_return = f"return Ok({payload});"
     if re.search(r"\bstruct\s+SamplingInput\b", text):
         if struct_fields(text, "SamplingInput") != {
                 "history:crate::context_manager::ContextManager",
@@ -83,9 +106,10 @@ def source_edits(relative, text):
                  "        if first_attempt && crate::harnessmm::try_reuse(\n"
                  "            &sess, &sampling_step_context, &tool_runtime, &history, &cancellation_token,\n"
                  "        ).await? {\n"
-                 f"            return Ok(({result}, Vec::new()));\n        }}")
+                 f"            {replay_return}\n        }}")
         return [(before, after)]
-    return [(before, after.replace(LEGACY_RESULT, result)) for before, after in edits]
+    legacy_return = f"return Ok(({LEGACY_RESULT}, Vec::new()));"
+    return [(before, after.replace(legacy_return, replay_return)) for before, after in edits]
 
 
 def transform(text, before, after, path):
