@@ -25,7 +25,8 @@ def main():
                          'codex-rs/tui/src/lib_tests.rs',
                          'codex-rs/guardian-context/src/retained_instructions.rs', 'codex-rs/guardian-context/src/composition.rs',
                          'codex-rs/guardian-context/tests/cache_prefix.rs', 'codex-rs/guardian-context/src/profile.rs',
-                         'codex-rs/guardian-context/src/preparation/transcript.rs'}:
+                         'codex-rs/guardian-context/src/preparation/transcript.rs',
+                         'codex-rs/app-server/tests/suite/v2/dynamic_tool_audio_tests.rs'}:
             raise AssertionError(f'Missing required upstream source: {path}')
     if not raw:
         raise AssertionError('No upstream transaction inputs discovered')
@@ -39,6 +40,9 @@ def main():
         scenarios += ['missing-guardian-profile', 'ambiguous-guardian-profile']
     if b'assistant_end.to_owned()' in raw.get(guardian_path, b''):
         scenarios.append('guardian-constructor-drift')
+    audio_path = 'codex-rs/app-server/tests/suite/v2/dynamic_tool_audio_tests.rs'
+    if audio_path in raw:
+        scenarios.append('audio-fixture-drift')
     for scenario in scenarios:
         with tempfile.TemporaryDirectory(prefix='codex-real-patch-contract-') as directory:
             root = Path(directory)
@@ -53,6 +57,8 @@ def main():
                     value += b'\npermissions: Permissions {}\n'
                 if scenario == 'guardian-constructor-drift' and path == guardian_path:
                     value = value.replace(b'assistant_end.to_owned()', b'assistant_end.to_string()', 1)
+                if scenario == 'audio-fixture-drift' and path == audio_path:
+                    value += b'\n// unreviewed audio fixture revision\n'
                 if scenario == 'higher-recursion-limit' and path in {'codex-rs/tui/src/lib.rs', 'codex-rs/exec/src/lib.rs'}:
                     value = re.sub(rb'^#!\[recursion_limit\s*=\s*"\d+"\]\r?\n', b'', value, flags=re.M)
                     value = b'#![recursion_limit = "512"]\n' + value
@@ -93,7 +99,8 @@ def main():
                               'ambiguous-permissions': 'Multiple permission constructors',
                               'missing-guardian-profile': 'Guardian profile source is missing',
                               'ambiguous-guardian-profile': 'Guardian profile source is ambiguous',
-                              'guardian-constructor-drift': 'Guardian assistant end constructor'}[scenario]
+                              'guardian-constructor-drift': 'Guardian assistant end constructor',
+                              'audio-fixture-drift': 'Audio policy fixture revision is unreviewed'}[scenario]
                 if result.returncode == 0 or diagnostic not in result.stdout + result.stderr:
                     raise AssertionError(f'{scenario} did not reject the intended drift: {result.stdout}{result.stderr}')
                 if before != {path: (root / path).read_bytes() if (root / path).is_file() else None for path in watched}:

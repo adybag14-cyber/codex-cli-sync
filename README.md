@@ -40,6 +40,8 @@ Windows release and native Guardian test jobs use `D:/c` as `CARGO_HOME` and ena
 For ChatGPT login, the patcher uses flexible anchors around the login callback constants and bind fallback logic so routine upstream formatting/comment changes do not drop the Windows-safe callback-port fix.
 For Windows sandbox onboarding, the patcher recognizes both the legacy and current upstream forms, preserves newly-added trust conditions as a deliberately-unused expression, and treats an upstream-removed hint as already satisfied instead of failing on a vanished text anchor.
 For OpenAI request compatibility, the patcher preserves `content_item_kinds` annotations in internal history but removes that newer member from provider request payloads until the OpenAI request schema accepts it. The workflow runs the focused upstream request integration test after patching, which also proves that approved `turn_id` and `create_time` metadata remain intact.
+The dynamic-tool audio fixture follows the effective platform approval policy. The Windows custom build retains its established no-review behavior, so its mock sequence omits the Guardian response; other platforms retain the original review and speech-provenance assertions. All seven audio variants still run, checking exact transcription counts, user/file/tool payloads, both turns completing without errors, the final manual audio submission, and transcript exclusion from parent requests. The fixture adaptation accepts only the reviewed original or patched SHA-256 and participates in the complete source transaction; unknown fixture revisions fail without partial writes. The full native dynamic-tool test selection remains unchanged.
+
 The Windows package includes `codex-code-mode-host.exe` under `codex-resources`, matching upstream standalone install discovery, and smoke-tests its `--help` entry point before publication. The host build derives the locked `v8` crate version, downloads OpenAI Codex's matching `ptrcomp_sandbox_release` archive and generated bindings, verifies both entries against the published SHA-256 file, and caches those artifacts between workflow runs.
 
 Patch contract:
@@ -116,9 +118,15 @@ It supports the original result, the mailbox-preemption result, and the
 `AssistantMessages` result that separates final answers from trailing commentary.
 Reused terminal decisions set `mailbox_preempted` to `false` and leave both message
 fields empty. Unknown result or message layouts stop before changing source;
-regression tests type-check all supported initializers. A dedicated CI matrix
-applies and replays the patch against historical source, the pinned upstream
-revision that exposed the message-layout failure, and current upstream `main`.
+regression tests type-check all supported initializers. The replay also validates the containing `run_sampling_request` return type.
+Both the historical tuple and the December optional tuple are supported; a
+successful reuse returns `Some` for the latter so upstream can distinguish it
+from an interrupted attempt. Unknown return contracts fail before any source
+writes. Rust regressions compile the complete generated return expression
+against each exact upstream signature, including both December revisions that
+failed the release build. A dedicated CI matrix applies and replays the patch
+against historical source, the pinned failure revisions, and current upstream
+`main`.
 
 Release publishing is handled by [`scripts/publish-github-release.ps1`](scripts/publish-github-release.ps1) through the GitHub Releases API and the repo-scoped `GITHUB_TOKEN`.
 
@@ -129,6 +137,12 @@ runs do not start another save. The Windows job allows four hours, with a
 three-hour build/package limit that leaves time for publication and cache
 maintenance. Compiled outputs remain reusable within the current short-path
 cache namespace; archives from the previous user-profile layout are not restored.
+
+The Guardian compatibility matrix gives its native test step a separate
+20-minute limit inside a 40-minute job. Cache restore and saving are optional,
+bounded to five and ten minutes respectively, and saving runs after test evidence
+is retained. A cache timeout is non-fatal and leaves the uploaded test evidence
+available.
 
 Windows packaging resolves ripgrep **before** Cargo tests and compilation. The
 GitHub API request uses `GH_TOKEN` or `GITHUB_TOKEN` when provided; Actions passes

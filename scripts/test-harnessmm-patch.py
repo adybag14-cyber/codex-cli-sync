@@ -17,6 +17,24 @@ CURRENT_FIELDS = "needs_follow_up: bool, mailbox_preempted: bool, last_agent_mes
 MESSAGE_FIELDS = "needs_follow_up: bool, mailbox_preempted: bool, last_agent_message: AssistantMessages,"
 WORKER_STOP_FIELDS = "worker_self_stop: bool, " + MESSAGE_FIELDS
 MESSAGE_DEFINITION = "struct AssistantMessages { final_answer: Option<String>, trailing_commentary: Option<String>, }"
+DIRECT_RETURN = "CodexResult<(SamplingRequestResult, Vec<String>)>"
+OPTIONAL_RETURN = "CodexResult<Option<(SamplingRequestResult, Vec<String>)>>"
+
+
+def sampling_signature(result_type):
+    return f"async fn run_sampling_request() -> {result_type} {{}}\n"
+
+
+def compile_replay(definition, result_type, after, root):
+    # Compile the full emitted return against the containing function's contract.
+    # Checking only SamplingRequestResult misses tuple/Option wrapper regressions.
+    expression = re.search(r"\breturn (Ok\([^\n]+\));", after).group(1)
+    source = root / "replay.rs"
+    source.write_text("#![allow(dead_code)]\ntype CodexResult<T> = Result<T, ()>;\n"
+                      + definition + f"\nfn replay() -> {result_type} {{ {expression} }}\n")
+    return subprocess.run(["rustc", "--crate-type", "lib", "--emit=metadata", "-o",
+                           str(root / "replay.rmeta"), str(source)],
+                          capture_output=True, text=True, timeout=60)
 
 
 def populate(root, newline="\n"):
@@ -30,6 +48,7 @@ def populate(root, newline="\n"):
         value = (SOURCE / relative).read_bytes().decode().replace("\r\n", "\n") if SOURCE else "\n".join(before for before, _ in edits) + "\n"
         if not SOURCE and relative == patcher.TURN_SOURCE:
             value += "struct SamplingRequestResult { " + LEGACY_FIELDS + " }\n"
+            value += sampling_signature(DIRECT_RETURN)
         if patched_source:
             for before, after in patcher.source_edits(relative, value):
                 if value.count(after) != 1:
@@ -115,20 +134,62 @@ class HarnessMmPatchTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is unavailable")
     def test_replay_result_typechecks_for_all_supported_layouts(self):
         for fields in [LEGACY_FIELDS, CURRENT_FIELDS, MESSAGE_FIELDS, WORKER_STOP_FIELDS]:
-            with self.subTest(fields=fields), tempfile.TemporaryDirectory() as folder:
-                definition = "struct SamplingRequestResult { " + fields + " }"
-                if fields in (MESSAGE_FIELDS, WORKER_STOP_FIELDS):
-                    definition += "\n" + MESSAGE_DEFINITION
-                after = patcher.source_edits(patcher.TURN_SOURCE, definition)[0][1]
-                literal = re.search(r"return Ok\(\((SamplingRequestResult .*?), Vec::new\(\)\)\)", after).group(1)
-                if fields == WORKER_STOP_FIELDS:
-                    self.assertIn("worker_self_stop: false", literal)
-                source = Path(folder) / "replay.rs"
-                source.write_text(definition + "\nfn replay() -> SamplingRequestResult { " + literal + " }\n")
-                result = subprocess.run(["rustc", "--crate-type", "lib", "--emit=metadata", "-o",
-                                         str(Path(folder) / "replay.rmeta"), str(source)],
-                                        capture_output=True, text=True, timeout=60)
-                self.assertEqual(result.returncode, 0, result.stderr)
+            for result_type in [DIRECT_RETURN, OPTIONAL_RETURN]:
+                with self.subTest(fields=fields, result_type=result_type), tempfile.TemporaryDirectory() as folder:
+                    definition = "struct SamplingRequestResult { " + fields + " }"
+                    if fields in (MESSAGE_FIELDS, WORKER_STOP_FIELDS):
+                        definition += "\n" + MESSAGE_DEFINITION
+                    text = definition + "\n" + sampling_signature(result_type)
+                    after = patcher.source_edits(patcher.TURN_SOURCE, text)[0][1]
+                    self.assertEqual("return Ok(Some((" in after, result_type == OPTIONAL_RETURN)
+                    if fields == WORKER_STOP_FIELDS:
+                        self.assertIn("worker_self_stop: false", after)
+                    result = compile_replay(definition, result_type, after, Path(folder))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is unavailable")
+    def test_exact_source_replay_return_typechecks(self):
+        if SOURCE is None:
+            self.skipTest("Supply --source-root for the exact upstream return contract")
+        text = (SOURCE / patcher.TURN_SOURCE).read_text()
+        definitions = "\n".join(re.findall(
+            r"struct (?:SamplingRequestResult|AssistantMessages)\s*\{[^{}]*\}", text))
+        result_type = re.search(
+            r"async fn run_sampling_request\([\s\S]*?\)\s*->\s*([^{}]+)\{", text).group(1)
+        after = patcher.source_edits(patcher.TURN_SOURCE, text)[0][1]
+        with tempfile.TemporaryDirectory() as folder:
+            result = compile_replay(definitions, result_type, after, Path(folder))
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is unavailable")
+    def test_optional_return_regression_catches_the_old_tuple(self):
+        definition = "struct SamplingRequestResult { " + LEGACY_FIELDS + " }"
+        old_return = f"return Ok(({patcher.LEGACY_RESULT}, Vec::new()));"
+        with tempfile.TemporaryDirectory() as folder:
+            result = compile_replay(definition, OPTIONAL_RETURN, old_return, Path(folder))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("E0308", result.stderr)
+
+    def test_unknown_return_contract_refuses_without_writing(self):
+        for signature in [
+            "",
+            sampling_signature(DIRECT_RETURN) * 2,
+            sampling_signature("CodexResult<SamplingRequestResult>"),
+            sampling_signature("CodexResult<Option<(SamplingRequestResult, Vec<u64>)>>"),
+            sampling_signature("CodexResult<Result<(SamplingRequestResult, Vec<String>), Error>>"),
+        ]:
+            with self.subTest(signature=signature), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                populate(root)
+                path = root / patcher.TURN_SOURCE
+                text = re.sub(
+                    r"\basync\s+fn\s+run_sampling_request\s*\([^{}]*?\)\s*->\s*[^{}]+\{",
+                    "fn unrelated() {", path.read_text())
+                path.write_text(text + "\n" + signature)
+                original = snapshot(root)
+                with self.assertRaisesRegex(ValueError, "run_sampling_request"):
+                    patcher.patch(root)
+                self.assertEqual(snapshot(root), original)
 
     def test_unknown_assistant_messages_refuses_without_writing(self):
         for definition in ["", MESSAGE_DEFINITION * 2,
@@ -164,10 +225,12 @@ class HarnessMmPatchTests(unittest.TestCase):
     def test_captured_input_dispatches_once_with_the_attempt_context(self):
         definition = ("struct SamplingInput { history: crate::context_manager::ContextManager,"
                       " native_realtime_origin: codex_extension_api::NativeRealtimeOrigin, }\n"
-                      "struct SamplingRequestResult { " + WORKER_STOP_FIELDS + " }\n" + MESSAGE_DEFINITION)
+                      "struct SamplingRequestResult { " + WORKER_STOP_FIELDS + " }\n" + MESSAGE_DEFINITION
+                      + "\n" + sampling_signature(OPTIONAL_RETURN))
         before, after = patcher.source_edits(patcher.TURN_SOURCE, definition)[0]
         self.assertEqual(before, "        tool_runtime.step_context = Arc::clone(&sampling_step_context);")
         self.assertIn(before + "\n", after)
+        self.assertIn("return Ok(Some((", after)
         self.assertIn("if first_attempt && crate::harnessmm::try_reuse(", after)
         self.assertIn("&sess, &sampling_step_context, &tool_runtime, &history, &cancellation_token", after)
         with self.assertRaisesRegex(ValueError, "Unsupported SamplingInput"):

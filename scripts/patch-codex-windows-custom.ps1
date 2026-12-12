@@ -812,6 +812,8 @@ Assert-NotContains -Path $loginServerE2ePath -Needle 'const FALLBACK_LOGIN_PORT:
 if ($LASTEXITCODE -ne 0) { throw 'Local daemon removal patch failed.' }
 & python (Join-Path $PSScriptRoot 'patch-guardian-section-content.py') --source-root $SourceRoot
 if ($LASTEXITCODE -ne 0) { throw 'Guardian SectionContent compatibility patch failed.' }
+& python (Join-Path $PSScriptRoot 'patch-windows-audio-test-policy.py') --source-root $SourceRoot
+if ($LASTEXITCODE -ne 0) { throw 'Windows audio test policy compatibility patch failed.' }
 
 Write-Host "Windows custom Codex patch verified."
 }
@@ -847,6 +849,9 @@ if (Test-Path -LiteralPath (Join-Path $SourceRoot 'codex-rs/guardian-context/src
         $patchInputs += 'codex-rs/guardian-context/tests/cache_prefix.rs'
         $patchInputs += $guardianProfiles
     }
+}
+if (Test-Path -LiteralPath (Join-Path $SourceRoot 'codex-rs/app-server/tests/suite/v2/dynamic_tool_audio_tests.rs')) {
+    $patchInputs += 'codex-rs/app-server/tests/suite/v2/dynamic_tool_audio_tests.rs'
 }
 Invoke-SourcePatchTransaction -SourceRoot $SourceRoot -RelativePaths $patchInputs -Patch {
     param($StagedRoot)
