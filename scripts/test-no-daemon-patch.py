@@ -83,6 +83,35 @@ pub async fn restart_with_features(features: &BTreeMap<String, bool>) -> Result<
     return values
 
 
+def saved_features_fixture():
+    values = classified_start_fixture()
+    daemon, launch = patcher.FILES[:2]
+    values[daemon] += ("pub use update_loop::CliUpdate;\n"
+                       "pub use update_loop::request_background_update_check;\n")
+    values[launch] = values[launch].replace(
+        "    start_with_features_classified(features)",
+        "    start_with_saved_features(features, Caller::FeatureAwareCommand)").replace(
+        "    ensure_supported_platform()?;\n    let mut daemon = Daemon::from_environment()?;\n"
+        "    original(daemon, features).await",
+        "    start_with_saved_features(features, Caller::TuiAutoStart).await")
+    values[patcher.UPDATE_LOOP] = """pub struct CliUpdate(Daemon);
+impl CliUpdate {
+    pub async fn pending() -> Result<Option<Self>> {
+        let daemon = Daemon::from_environment();
+        original(daemon).await
+    }
+    pub async fn run(self, factory: HttpClientFactory) -> Result<Option<crate::UpdateOutput>> {
+        let http = factory;
+        original(http).await
+    }
+}
+pub async fn request_background_update_check(shutdown: impl Future<Output = ()>) -> Result<()> {
+    request_background_update_check_for(&Daemon::from_environment()?, shutdown).await
+}
+"""
+    return values
+
+
 class Contracts(unittest.TestCase):
     def test_standalone_tui_preserves_cloud_validation_and_remote_conflict(self):
         values = current_fixture()
@@ -108,7 +137,7 @@ class Contracts(unittest.TestCase):
                 patcher.patched_sources({**values, launch: values[launch].replace(preflight, drift)})
 
     def test_reviewed_launch_layouts_preserve_remote_validation_and_replay(self):
-        for make_fixture in (fixture, remote_guard_fixture, classified_start_fixture):
+        for make_fixture in (fixture, remote_guard_fixture, classified_start_fixture, saved_features_fixture):
             for newline in ("\n", "\r\n"):
                 with self.subTest(layout=make_fixture.__name__, newline=newline), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
@@ -130,13 +159,34 @@ class Contracts(unittest.TestCase):
                         '        Some(Subcommand::AppServer', 1)[0], cli)
                     launch = first[patcher.FILES[1]].decode().replace("\r\n", "\n")
                     patcher.check_entry_guard(launch, "start_with_features")
-                    if make_fixture is classified_start_fixture:
+                    if make_fixture in (classified_start_fixture, saved_features_fixture):
                         patcher.check_entry_guard(launch, "start_with_features_classified")
                         self.assertIn('        .map_err(|err| err.error)', launch)
                     patcher.patch(root)
                     self.assertEqual(first, {name: (root / name).read_bytes() for name in values})
                     if newline == "\r\n":
                         self.assertTrue(all(b"\n" not in value.replace(b"\r\n", b"") for value in first.values()))
+
+    def test_background_updates_stop_before_daemon_access(self):
+        values = saved_features_fixture()
+        daemon, launch = patcher.FILES[:2]
+        update = patcher.UPDATE_LOOP
+        patched = patcher.patched_sources(values)
+        self.assertIn("pub async fn pending() -> Result<Option<Self>> {\n"
+                      "        if !crate::LOCAL_DAEMON_ENABLED {\n            return Ok(None);\n        }\n"
+                      "        let daemon = Daemon::from_environment();", patched[update])
+        for name in ("run", "request_background_update_check"):
+            patcher.check_entry_guard(patched[update], name)
+        for path, anchor in ((daemon, "pub use update_loop::CliUpdate;"),
+                             (launch, "Caller::TuiAutoStart"),
+                             (launch, "Caller::FeatureAwareCommand"),
+                             (update, "let daemon = Daemon::from_environment();"),
+                             (update, "let http ="),
+                             (update, "request_background_update_check_for(")):
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                patcher.patched_sources({**values, path: values[path].replace(anchor, "unreviewed(); " + anchor)})
+        with self.assertRaisesRegex(ValueError, "public entry points changed"):
+            patcher.patched_sources({**values, update: values[update] + "pub fn install() {}\n"})
 
     def test_classified_start_drift_never_partially_writes(self):
         for drift in ("missing-export", "duplicate-export", "missing-entry", "missing-guard",

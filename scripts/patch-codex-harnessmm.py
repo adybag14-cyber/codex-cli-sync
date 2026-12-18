@@ -11,15 +11,28 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = "codex-rs/core/src/harnessmm.rs"
 MARKER = "// codex-cli-sync: native HarnessMM sampling substitution."
 TURN_SOURCE = "codex-rs/core/src/session/turn.rs"
+FEATURE_SOURCE = "codex-rs/features/src/lib.rs"
 EXECUTOR_SOURCE = "codex-rs/tools/src/tool_executor.rs"
 LEGACY_HANDLE = "fn handle<'a>(&'a self, invocation: Invocation) -> ToolExecutorFuture<'a> where Invocation: 'a;"
 BORROWED_HANDLE = "fn handle<'a>(&'a self, invocation: Input::Call<'a>) -> ToolExecutorFuture<'a>;"
 LEGACY_RESULT = "SamplingRequestResult { needs_follow_up: true, last_agent_message: None }"
+PREPARE_REPORTS = """        let mut reports = Vec::new();
+        if generating && !sess.services.executed_tool_calls.captures_result_bodies() {
+            let source = previous.get_or_insert_with(|| lineage.begin_step());
+            responses_metadata.sampling_request_id = Some(sampling_request.id);
+            (responses_metadata.predecessor_response_ids, reports) =
+                input.pending_reports.prepare(source, &projected);
+        }
+        let mut prompt_input = projected
+            .into_iter()
+            .map(ResponseItemEnvelope::into_item)
+            .collect::<Vec<_>>();
+"""
 EDITS = {
     "codex-rs/core/src/lib.rs": [
         ("mod function_tool;", "mod function_tool;\nmod harnessmm;"),
     ],
-    "codex-rs/features/src/lib.rs": [
+    FEATURE_SOURCE: [
         ("pub enum Feature {", "pub enum Feature {\n    /// Reuse literal terminal decisions at native sampling boundaries.\n    HarnessMm,"),
         ("pub const FEATURES: &[FeatureSpec] = &[", "pub const FEATURES: &[FeatureSpec] = &[\n    FeatureSpec {\n        id: Feature::HarnessMm,\n        key: \"harnessmm\",\n        stage: Stage::UnderDevelopment,\n        default_enabled: true,\n    },"),
     ],
@@ -67,8 +80,18 @@ def sampling_return_type(text):
 
 
 def source_edits(relative, text):
-    """Match the result type before inserting a replay return for that layout."""
+    """Match the upstream declarations before inserting their initializers."""
     edits = EDITS[relative]
+    if relative == FEATURE_SOURCE:
+        fields = struct_fields(text, "FeatureSpec")
+        legacy = {"pubid:Feature", "pubkey:&'staticstr", "pubstage:Stage", "pubdefault_enabled:bool"}
+        if fields == legacy:
+            return edits
+        if fields != legacy | {"pubaudience:Audience"}:
+            raise ValueError("Unsupported FeatureSpec fields; review upstream before patching")
+        return [(before, after.replace("id: Feature::HarnessMm,",
+                                       "id: Feature::HarnessMm,\n        audience: Audience::General,"))
+                for before, after in edits]
     if relative != TURN_SOURCE:
         return edits
     return_type = sampling_return_type(text)
@@ -77,14 +100,17 @@ def source_edits(relative, text):
     current = legacy | {"mailbox_preempted:bool"}
     messages = {"needs_follow_up:bool", "mailbox_preempted:bool", "last_agent_message:AssistantMessages"}
     worker_stop = messages | {"worker_self_stop:bool"}
-    if fields not in (legacy, current, messages, worker_stop):
+    lineage = worker_stop | {"lineage:Option<SampleResult>"}
+    if fields not in (legacy, current, messages, worker_stop, lineage):
         raise ValueError("Unsupported SamplingRequestResult fields; review upstream before patching")
     # A reused terminal decision neither drains mail nor generates assistant text.
     result = LEGACY_RESULT if fields == legacy else LEGACY_RESULT.replace(
         "last_agent_message:", "mailbox_preempted: false, last_agent_message:")
-    if fields == worker_stop:
+    if fields == lineage:
+        result = result.replace("needs_follow_up:", "lineage: None, needs_follow_up:")
+    if fields in (worker_stop, lineage):
         result = result.replace("mailbox_preempted:", "worker_self_stop: false, mailbox_preempted:")
-    if fields in (messages, worker_stop):
+    if fields in (messages, worker_stop, lineage):
         if struct_fields(text, "AssistantMessages") != {
                 "final_answer:Option<String>", "trailing_commentary:Option<String>"}:
             raise ValueError("Unsupported AssistantMessages fields; review upstream before patching")
@@ -96,9 +122,11 @@ def source_edits(relative, text):
         payload = f"Some({payload})"
     replay_return = f"return Ok({payload});"
     if re.search(r"\bstruct\s+SamplingInput\b", text):
-        if struct_fields(text, "SamplingInput") != {
-                "history:crate::context_manager::ContextManager",
-                "native_realtime_origin:codex_extension_api::NativeRealtimeOrigin"}:
+        captured = {"history:crate::context_manager::ContextManager",
+                    "native_realtime_origin:codex_extension_api::NativeRealtimeOrigin"}
+        with_reports = captured | {"pending_reports:Arc<crate::turn_metadata::PendingReports>"}
+        inputs = struct_fields(text, "SamplingInput")
+        if inputs not in (captured, with_reports):
             raise ValueError("Unsupported SamplingInput fields; review upstream before patching")
         # Dispatch once, after upstream binds the captured input origin to this attempt.
         before = "        tool_runtime.step_context = Arc::clone(&sampling_step_context);"
@@ -107,6 +135,12 @@ def source_edits(relative, text):
                  "            &sess, &sampling_step_context, &tool_runtime, &history, &cancellation_token,\n"
                  "        ).await? {\n"
                  f"            {replay_return}\n        }}")
+        if inputs == with_reports:
+            # begin_step consumes a continuation. Only a real request should advance
+            # lineage, so prepare its metadata after the first-attempt replay guard.
+            binding = "        let SamplingInput {\n"
+            return [(before, after + "\n" + PREPARE_REPORTS.replace("input.pending_reports", "pending_reports").rstrip()),
+                    (PREPARE_REPORTS + binding, binding + "            pending_reports,\n")]
         return [(before, after)]
     legacy_return = f"return Ok(({LEGACY_RESULT}, Vec::new()));"
     return [(before, after.replace(legacy_return, replay_return)) for before, after in edits]

@@ -165,7 +165,7 @@ impl LegacyReceiptJson for Value {
 
 /// Called only after the native registry accepts every PostToolUse hook.
 pub(crate) fn observe(invocation: &ToolInvocation, output: &dyn ToolOutput) {
-    let Some(state) = invocation.turn.extension_data.get::<State>() else {
+    let Some(state) = invocation.step_context.turn.extension_data.get::<State>() else {
         return;
     };
     let Ok(mut inner) = state.0.lock() else {
@@ -351,8 +351,9 @@ impl ToolExecutor<ToolInvocation> for HarnessMmHandler {
 
     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
-            if invocation.turn.mode() == ModeKind::Plan
-                || !invocation.turn.config.features.enabled(Feature::HarnessMm)
+            let turn = &invocation.step_context.turn;
+            if turn.mode() == ModeKind::Plan
+                || !turn.config.features.enabled(Feature::HarnessMm)
                 || !matches!(
                     invocation.source,
                     crate::tools::context::ToolCallSource::Direct
@@ -379,7 +380,7 @@ impl ToolExecutor<ToolInvocation> for HarnessMmHandler {
                     "Call HarnessMM alone; intervening output invalidates the plan.".into(),
                 ));
             }
-            let state = invocation.turn.extension_data.get_or_init(State::default);
+            let state = turn.extension_data.get_or_init(State::default);
             let mut inner = state.0.lock().map_err(|_| {
                 FunctionCallError::RespondToModel("HarnessMM state unavailable.".into())
             })?;

@@ -16,9 +16,11 @@ LEGACY_FIELDS = "needs_follow_up: bool, last_agent_message: Option<String>,"
 CURRENT_FIELDS = "needs_follow_up: bool, mailbox_preempted: bool, last_agent_message: Option<String>,"
 MESSAGE_FIELDS = "needs_follow_up: bool, mailbox_preempted: bool, last_agent_message: AssistantMessages,"
 WORKER_STOP_FIELDS = "worker_self_stop: bool, " + MESSAGE_FIELDS
+LINEAGE_FIELDS = "lineage: Option<SampleResult>, " + WORKER_STOP_FIELDS
 MESSAGE_DEFINITION = "struct AssistantMessages { final_answer: Option<String>, trailing_commentary: Option<String>, }"
 DIRECT_RETURN = "CodexResult<(SamplingRequestResult, Vec<String>)>"
 OPTIONAL_RETURN = "CodexResult<Option<(SamplingRequestResult, Vec<String>)>>"
+FEATURE_SPEC = "struct FeatureSpec { pub id: Feature, pub key: &'static str, pub stage: Stage, pub default_enabled: bool, }"
 
 
 def sampling_signature(result_type):
@@ -30,7 +32,7 @@ def compile_replay(definition, result_type, after, root):
     # Checking only SamplingRequestResult misses tuple/Option wrapper regressions.
     expression = re.search(r"\breturn (Ok\([^\n]+\));", after).group(1)
     source = root / "replay.rs"
-    source.write_text("#![allow(dead_code)]\ntype CodexResult<T> = Result<T, ()>;\n"
+    source.write_text("#![allow(dead_code)]\ntype CodexResult<T> = Result<T, ()>;\nenum SampleResult {}\n"
                       + definition + f"\nfn replay() -> {result_type} {{ {expression} }}\n")
     return subprocess.run(["rustc", "--crate-type", "lib", "--emit=metadata", "-o",
                            str(root / "replay.rmeta"), str(source)],
@@ -49,6 +51,8 @@ def populate(root, newline="\n"):
         if not SOURCE and relative == patcher.TURN_SOURCE:
             value += "struct SamplingRequestResult { " + LEGACY_FIELDS + " }\n"
             value += sampling_signature(DIRECT_RETURN)
+        if not SOURCE and relative == patcher.FEATURE_SOURCE:
+            value += FEATURE_SPEC
         if patched_source:
             for before, after in patcher.source_edits(relative, value):
                 if value.count(after) != 1:
@@ -64,6 +68,15 @@ def snapshot(root):
 
 
 class HarnessMmPatchTests(unittest.TestCase):
+    def test_feature_audience_matches_the_registry(self):
+        for audience in ("", " pub audience: Audience,"):
+            definition = FEATURE_SPEC.replace(" }", audience + " }")
+            entry = patcher.source_edits(patcher.FEATURE_SOURCE, definition)[1][1]
+            self.assertEqual("audience: Audience::General," in entry, bool(audience))
+            self.assertIn("default_enabled: true", entry)
+        with self.assertRaisesRegex(ValueError, "Unsupported FeatureSpec"):
+            patcher.source_edits(patcher.FEATURE_SOURCE, FEATURE_SPEC.replace(" }", " pub scope: Scope, }"))
+
     @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is unavailable")
     def test_handler_typechecks_for_both_executor_traits(self):
         for method, generic in [(patcher.LEGACY_HANDLE, "Invocation"), (patcher.BORROWED_HANDLE, "Input: ToolInput")]:
@@ -133,16 +146,18 @@ class HarnessMmPatchTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is unavailable")
     def test_replay_result_typechecks_for_all_supported_layouts(self):
-        for fields in [LEGACY_FIELDS, CURRENT_FIELDS, MESSAGE_FIELDS, WORKER_STOP_FIELDS]:
+        for fields in [LEGACY_FIELDS, CURRENT_FIELDS, MESSAGE_FIELDS, WORKER_STOP_FIELDS, LINEAGE_FIELDS]:
             for result_type in [DIRECT_RETURN, OPTIONAL_RETURN]:
                 with self.subTest(fields=fields, result_type=result_type), tempfile.TemporaryDirectory() as folder:
                     definition = "struct SamplingRequestResult { " + fields + " }"
-                    if fields in (MESSAGE_FIELDS, WORKER_STOP_FIELDS):
+                    if fields in (MESSAGE_FIELDS, WORKER_STOP_FIELDS, LINEAGE_FIELDS):
                         definition += "\n" + MESSAGE_DEFINITION
                     text = definition + "\n" + sampling_signature(result_type)
                     after = patcher.source_edits(patcher.TURN_SOURCE, text)[0][1]
                     self.assertEqual("return Ok(Some((" in after, result_type == OPTIONAL_RETURN)
-                    if fields == WORKER_STOP_FIELDS:
+                    if fields == LINEAGE_FIELDS:
+                        self.assertIn("lineage: None", after)
+                    if fields in (WORKER_STOP_FIELDS, LINEAGE_FIELDS):
                         self.assertIn("worker_self_stop: false", after)
                     result = compile_replay(definition, result_type, after, Path(folder))
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -242,6 +257,11 @@ class HarnessMmPatchTests(unittest.TestCase):
                 root = Path(folder)
                 populate(root, newline)
                 self.assertEqual(patcher.patch(root), len(patcher.EDITS) + 1)
+                turn = (root / patcher.TURN_SOURCE).read_text()
+                if "lineage.begin_step()" in turn:
+                    self.assertEqual(turn.count("lineage.begin_step()"), 1)
+                    replay = turn.split(patcher.MARKER, 1)[1]
+                    self.assertLess(replay.index("lineage: None"), replay.index("lineage.begin_step()"))
                 first = snapshot(root)
                 self.assertEqual(patcher.patch(root), 0)
                 self.assertEqual(snapshot(root), first)

@@ -24,6 +24,8 @@ PUBLIC_EXPORTS = {
 }
 STDERR_EXPORT = "pubusebackend::stderr_log::stderr_writer;"
 CLASSIFIED_START_EXPORT = "pubuselaunch::start_with_features_classified;"
+UPDATE_LOOP = "codex-rs/app-server-daemon/src/update_loop.rs"
+UPDATE_EXPORTS = {"pubuseupdate_loop::CliUpdate;", "pubuseupdate_loop::request_background_update_check;"}
 OPTIONAL_PUBLIC_EXPORTS = {"pubusebackend::windows::is_elevated;", STDERR_EXPORT, CLASSIFIED_START_EXPORT}
 
 
@@ -71,12 +73,34 @@ def patch_interactive_launch(text):
     return replace_once(text, before, after, "interactive local launch")
 
 
+def patch_background_updates(text):
+    # The CLI's own upgrade must still succeed. Report no eligible daemon before
+    # looking up its installation, settings, or update policy.
+    before = ("    pub async fn pending() -> Result<Option<Self>> {\n"
+              "        let daemon = Daemon::from_environment();")
+    after = before.replace("        let daemon", "        if !crate::LOCAL_DAEMON_ENABLED {\n"
+                           "            return Ok(None);\n        }\n        let daemon")
+    text = replace_once(text, before, after, "pending CLI daemon update")
+    for name, before in (
+        ("run", "    pub async fn run(self, factory: HttpClientFactory) -> Result<Option<crate::UpdateOutput>> {\n"
+                "        let http ="),
+        ("request_background_update_check",
+         "pub async fn request_background_update_check(shutdown: impl Future<Output = ()>) -> Result<()> {\n"
+         "    request_background_update_check_for(&Daemon::from_environment()?, shutdown).await\n}"),
+    ):
+        indent = "        " if name == "run" else "    "
+        after = before.replace("{\n", "{\n" + indent + "crate::ensure_supported_platform()?;\n", 1)
+        text = replace_once(text, before, after, name)
+        check_entry_guard(text, name)
+    return text
+
+
 def patched_sources(sources):
     result = dict(sources)
     daemon = "codex-rs/app-server-daemon/src/lib.rs"
     exports = re.findall(r"^\s*pub\s+(?:use|mod)\b[^;]*;", sources[daemon], re.M)
     normalized = [re.sub(r"\s+", "", item) for item in exports]
-    if (set(normalized) - OPTIONAL_PUBLIC_EXPORTS != PUBLIC_EXPORTS
+    if (set(normalized) - OPTIONAL_PUBLIC_EXPORTS not in (PUBLIC_EXPORTS, PUBLIC_EXPORTS | UPDATE_EXPORTS)
             or len(normalized) != len(set(normalized))):
         raise ValueError("Daemon public exports changed; review new modules and re-exported entry points")
     public_entries = {
@@ -86,17 +110,32 @@ def patched_sources(sources):
         "codex-rs/app-server-daemon/src/launch.rs": {"start_with_features", "restart_with_features"},
         "codex-rs/app-server-daemon/src/prepare_install.rs": {"update_from_cli"},
     }
+    if UPDATE_EXPORTS.issubset(normalized):
+        if UPDATE_LOOP not in sources:
+            raise ValueError("Missing daemon update loop source")
+        public_entries[UPDATE_LOOP] = {"pending", "run", "request_background_update_check"}
+        result[UPDATE_LOOP] = patch_background_updates(sources[UPDATE_LOOP])
     launch = "codex-rs/app-server-daemon/src/launch.rs"
     if CLASSIFIED_START_EXPORT in normalized:
         public_entries[launch].add("start_with_features_classified")
         # Upstream routes the legacy API through a typed startup-error wrapper.
         # Guard both public APIs before any daemon state can be touched.
+        call = "start_with_features_classified(features)"
+        if "start_with_saved_features(" in result[launch]:
+            call = "start_with_saved_features(features, Caller::FeatureAwareCommand)"
+            before = ('pub async fn start_with_features_classified(\n'
+                      '    features: &BTreeMap<String, bool>,\n'
+                      ') -> Result<LifecycleOutput, StartError> {\n'
+                      '    start_with_saved_features(features, Caller::TuiAutoStart).await\n}')
+            after = before.replace('    start_with_saved_features(',
+                                   '    ensure_supported_platform().map_err(StartError::at("preflight"))?;\n'
+                                   '    start_with_saved_features(')
+            result[launch] = replace_once(result[launch], before, after, "classified TUI daemon start wrapper")
         before = ('pub async fn start_with_features(features: &BTreeMap<String, bool>) -> Result<LifecycleOutput> {\n'
-                  '    start_with_features_classified(features)\n'
+                  f'    {call}\n'
                   '        .await\n'
                   '        .map_err(|err| err.error)\n}')
-        after = before.replace('    start_with_features_classified(features)',
-                               '    ensure_supported_platform()?;\n    start_with_features_classified(features)', 1)
+        after = before.replace(f'    {call}', f'    ensure_supported_platform()?;\n    {call}', 1)
         result[launch] = replace_once(result[launch], before, after, "classified daemon start wrapper")
     if STDERR_EXPORT in normalized:
         public_entries[daemon].add("maintain_stderr_log")
@@ -190,7 +229,7 @@ OPTIONAL_FILES = ("codex-rs/tui/src/lib_tests.rs",)
 
 
 def patch(root):
-    names = (*FILES, *(name for name in OPTIONAL_FILES if (root / name).is_file()))
+    names = (*FILES, *(name for name in (*OPTIONAL_FILES, UPDATE_LOOP) if (root / name).is_file()))
     raw = {name: (root / name).read_bytes() for name in names}
     original = {name: data.decode("utf-8").replace("\r\n", "\n") for name, data in raw.items()}
     changed = patched_sources(original)

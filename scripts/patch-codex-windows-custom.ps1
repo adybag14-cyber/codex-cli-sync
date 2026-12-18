@@ -798,7 +798,11 @@ Assert-Contains -Path $loginServerPath -Needle 'const FALLBACK_PORT: u16 = 1457;
 Assert-Contains -Path $loginServerE2ePath -Needle 'const DEFAULT_LOGIN_PORT: u16 = 1455;' -Description "registered default login callback test port"
 Assert-Contains -Path $loginServerE2ePath -Needle 'const FALLBACK_LOGIN_PORT: u16 = 1457;' -Description "registered fallback login callback test port"
 Assert-Contains -Path $loginServerPath -Needle 'io::ErrorKind::PermissionDenied' -Description "login callback access-denied fallback"
-Assert-Contains -Path $sessionPath -Needle 'content_item_kinds: Some(content_item_kinds)' -Description "internal content annotations preserved"
+# ResolvedUserInput::into_message now returns the kinds alongside image positions.
+$annotation = '(?m)^[ \t]*content_item_kinds: Some\((?:content_item_kinds|mapping\.kinds)\),\r?$'
+if ([regex]::Matches((Get-Text -Path $sessionPath), $annotation).Count -ne 1) {
+    throw "Expected one reviewed internal content annotation in $sessionPath."
+}
 Assert-Contains -Path $protocolModelsPath -Needle 'pub fn clear_internal_chat_message_content_item_kinds(&mut self)' -Description "content-item metadata sanitizer"
 Assert-Contains -Path $protocolModelsPath -Needle 'metadata.content_item_kinds = None;' -Description "content-item metadata removal"
 Assert-Contains -Path $clientPath -Needle 'item.clear_internal_chat_message_content_item_kinds();' -Description "OpenAI request metadata sanitization"
@@ -833,6 +837,9 @@ $patchInputs = @(
 # Establish optional crate completeness against the real tree before staging.
 if (Test-Path -LiteralPath (Join-Path $SourceRoot 'codex-rs/tui/src/lib_tests.rs')) {
     $patchInputs += 'codex-rs/tui/src/lib_tests.rs'
+}
+if (Test-Path -LiteralPath (Join-Path $SourceRoot 'codex-rs/app-server-daemon/src/update_loop.rs')) {
+    $patchInputs += 'codex-rs/app-server-daemon/src/update_loop.rs'
 }
 $mcpRoot = Resolve-UpstreamMcpServerCrateRoot -CodexRsDir (Join-Path $SourceRoot 'codex-rs')
 if ($mcpRoot) { $patchInputs += @('codex-rs/mcp-server/Cargo.toml', 'codex-rs/mcp-server/src/lib.rs') }

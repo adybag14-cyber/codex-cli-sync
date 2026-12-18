@@ -23,6 +23,7 @@ def main():
             raw[path] = value.stdout
         elif path not in {'codex-rs/mcp-server/Cargo.toml', 'codex-rs/mcp-server/src/lib.rs', 'codex-rs/cli/Cargo.toml',
                          'codex-rs/tui/src/lib_tests.rs',
+                         'codex-rs/app-server-daemon/src/update_loop.rs',
                          'codex-rs/guardian-context/src/retained_instructions.rs', 'codex-rs/guardian-context/src/composition.rs',
                          'codex-rs/guardian-context/tests/cache_prefix.rs', 'codex-rs/guardian-context/src/profile.rs',
                          'codex-rs/guardian-context/src/preparation/transcript.rs',
@@ -31,7 +32,7 @@ def main():
     if not raw:
         raise AssertionError('No upstream transaction inputs discovered')
 
-    scenarios = ['late-daemon-export-drift', 'late-cli-launch-drift', 'ambiguous-permissions',
+    scenarios = ['annotation-drift', 'late-daemon-export-drift', 'late-cli-launch-drift', 'ambiguous-permissions',
                  'higher-recursion-limit', 'repeat-complete-patch']
     guardian_path = 'codex-rs/guardian-context/src/retained_instructions.rs'
     guardian_profiles = ('codex-rs/guardian-context/src/profile.rs',
@@ -49,6 +50,8 @@ def main():
             for path, value in raw.items():
                 if scenario == 'missing-guardian-profile' and path in guardian_profiles:
                     continue
+                if scenario == 'annotation-drift' and path == 'codex-rs/core/src/session/mod.rs':
+                    value = value.replace(b'content_item_kinds: Some(', b'content_item_kinds: unknown(')
                 if scenario == 'late-daemon-export-drift' and path == 'codex-rs/app-server-daemon/src/lib.rs':
                     value += b'\npub mod unreviewed_autostart;\n'
                 if scenario == 'late-cli-launch-drift' and path == 'codex-rs/cli/src/main.rs':
@@ -94,7 +97,8 @@ def main():
                     if repeated.returncode or first != {path: (root / path).read_bytes() for path in raw}:
                         raise AssertionError(f'Complete patch reapplication failed or changed bytes: {repeated.stdout}{repeated.stderr}')
             else:
-                diagnostic = {'late-daemon-export-drift': 'public exports changed',
+                diagnostic = {'annotation-drift': 'Expected one reviewed internal content annotation',
+                              'late-daemon-export-drift': 'public exports changed',
                               'late-cli-launch-drift': 'interactive local launch function',
                               'ambiguous-permissions': 'Multiple permission constructors',
                               'missing-guardian-profile': 'Guardian profile source is missing',
