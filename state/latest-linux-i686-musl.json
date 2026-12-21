@@ -1,10 +1,10 @@
 {
   "upstream_repo": "openai/codex",
   "upstream_ref": "main",
-  "upstream_sha": "b758c4ec54e544cf0ed758b32181f1650f68b75b",
+  "upstream_sha": "b3c82d40669160fdb88c5fe5143876f7998520bc",
   "linux_target": "i686-unknown-linux-musl",
-  "generated_at_utc": "2026-12-20T22:34:47.3124638Z",
-  "release_tag": "linux-i686-musl-b758c4ec54e5",
+  "generated_at_utc": "2026-12-21T02:37:51.1901488Z",
+  "release_tag": "linux-i686-musl-b3c82d406691",
   "rolling_tag": "latest-linux-i686-musl",
   "custom_runtime_patches": "local_daemon_disabled; Windows permission patches not applied",
   "rusty_v8_required_by_codex_cli": false,
@@ -107,13 +107,13 @@
     "rusty_v8_object_file_output": ""
   },
   "artifact": {
-    "name": "codex-linux-i686-musl-b758c4ec54e5.tar.gz",
-    "sha256": "bb442ea7a4f46586f4e5437ea40b20fea3c994d37bb49e1e0deb980fccf78b7c"
+    "name": "codex-linux-i686-musl-b3c82d406691.tar.gz",
+    "sha256": "c527f503c91adfd092a2258e0bbab6ad7b190abc6045bf4aad4a06329fe17f17"
   },
   "packaged_files": [
     {
       "path": "codex",
-      "sha256": "01f8618821f59a1801a352340eceb860b46f9f0f503094bab6f40e8a501f0cac"
+      "sha256": "29488a50771f27b75b7927098df54be6a21248c49d5cf4f9b5ae5a136ae10e08"
     },
     {
       "path": "certs/ca-certificates.crt",
@@ -130,11 +130,11 @@
   ],
   "release_files": [
     {
-      "name": "codex-linux-i686-musl-b758c4ec54e5.tar.gz",
-      "sha256": "bb442ea7a4f46586f4e5437ea40b20fea3c994d37bb49e1e0deb980fccf78b7c"
+      "name": "codex-linux-i686-musl-b3c82d406691.tar.gz",
+      "sha256": "c527f503c91adfd092a2258e0bbab6ad7b190abc6045bf4aad4a06329fe17f17"
     },
     {
-      "name": "codex-linux-i686-musl-b758c4ec54e5.manifest.json",
+      "name": "codex-linux-i686-musl-b3c82d406691.manifest.json",
       "sha256": null
     }
   ]
